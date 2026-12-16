@@ -103,13 +103,37 @@ const saveCart = (cart: LocalCart | null) => {
   }
 };
 
+// Normalizar IDs de carrito (ej. variationId guardado como número en versiones previas)
+const normalizeCartItem = (item: LocalCartItem): LocalCartItem => {
+  const productId = String(item.productId);
+  const variationId =
+    item.variationId !== undefined && item.variationId !== null && String(item.variationId).trim() !== ''
+      ? String(item.variationId)
+      : undefined;
+
+  return {
+    ...item,
+    productId,
+    variationId,
+  };
+};
+
 // Cargar carrito desde localStorage
 const loadCart = (): LocalCart | null => {
   if (typeof window !== 'undefined') {
     const saved = localStorage.getItem(CART_STORAGE_KEY);
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved) as LocalCart;
+        if (parsed?.contents?.nodes && Array.isArray(parsed.contents.nodes)) {
+          return {
+            ...parsed,
+            contents: {
+              nodes: parsed.contents.nodes.map(normalizeCartItem),
+            },
+          };
+        }
+        return parsed;
       } catch {
         return null;
       }
@@ -177,9 +201,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const priceNum = parsePrice(String(variationPrice));
       const regularPriceNum = variationData?.regularPrice ? parsePrice(String(variationData.regularPrice)) : priceNum;
 
+      const normalizedProductId = String(productId);
+      const normalizedVariationId =
+        variationData?.id !== undefined &&
+        variationData?.id !== null &&
+        String(variationData.id).trim() !== ''
+          ? String(variationData.id)
+          : undefined;
+
       // Datos de variación para el carrito
       const cartVariationData = {
-        variationId: variationData?.id || null,
+        variationId: normalizedVariationId,
         variationName: variationData?.name || null,
         variationSize: variationData?.size || null
       };
@@ -187,29 +219,31 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setCart(prevCart => {
         // Si hay variación, buscar por productId + variationId
         // Si no hay variación, buscar solo por productId
-        const searchKey = variationData?.id
-          ? `${productId}-${variationData.id}`
-          : productId;
+        const searchKey = normalizedVariationId
+          ? `${normalizedProductId}-${normalizedVariationId}`
+          : normalizedProductId;
 
         // Buscar si el producto con esta variación ya está en el carrito
         const existingItem = prevCart?.contents.nodes.find(
-          item => variationData?.id
-            ? item.productId === productId && item.variationId === variationData.id
-            : item.productId === productId
+          item => normalizedVariationId
+            ? String(item.productId) === normalizedProductId && String(item.variationId || '') === normalizedVariationId
+            : String(item.productId) === normalizedProductId && !item.variationId
         );
 
         if (existingItem) {
           // Actualizar cantidad
           const updatedNodes = prevCart!.contents.nodes.map(item => {
-            const isMatch = variationData?.id
-              ? item.productId === productId && item.variationId === variationData.id
-              : item.productId === productId;
+            const isMatch = normalizedVariationId
+              ? String(item.productId) === normalizedProductId && String(item.variationId || '') === normalizedVariationId
+              : String(item.productId) === normalizedProductId && !item.variationId;
 
             if (isMatch) {
               const newQuantity = item.quantity + quantity;
               const newTotal = item.price * newQuantity;
               return {
                 ...item,
+                productId: normalizedProductId,
+                variationId: normalizedVariationId,
                 quantity: newQuantity,
                 priceDisplay: formatCLP(newTotal)
               };
@@ -227,7 +261,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           // Agregar nuevo item
           const newItem: LocalCartItem = {
             key: searchKey,
-            productId: productId,
+            productId: normalizedProductId,
             productName: product.title,
             productSlug: product.handle,
             variationId: cartVariationData.variationId,

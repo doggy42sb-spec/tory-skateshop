@@ -137,8 +137,11 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           ...formData,
           items: cart.contents.nodes.map((item) => ({
-            productId: item.productId,
-            variationId: item.variationId || null,
+            productId: String(item.productId),
+            variationId:
+              item.variationId != null && String(item.variationId).trim() !== ""
+                ? String(item.variationId)
+                : null,
             quantity: item.quantity,
           })),
         }),

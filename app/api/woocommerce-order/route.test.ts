@@ -182,6 +182,53 @@ describe("POST /api/woocommerce-order", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("accepts numeric variationId and WPGraphQL Relay IDs from cart items", async () => {
+    const fetchMock = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(
+        jsonResponse({
+          id: 270,
+          type: "variable",
+          price: "150000",
+          stock_status: "instock",
+          stock_quantity: null,
+          backorders_allowed: false,
+          purchasable: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          id: 278,
+          parent_id: 270,
+          price: "150000",
+          stock_status: "instock",
+          stock_quantity: 10,
+          backorders_allowed: false,
+          purchasable: true,
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ id: 989, number: "10047" }, 201));
+
+    const response = await POST(
+      createRequest({
+        ...validPayload,
+        items: [{ productId: "cG9zdDoyNzA=", variationId: 278, quantity: 1 }],
+      }),
+    );
+    const orderBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body));
+
+    expect(response.status).toBe(200);
+    expect(orderBody.line_items).toEqual([
+      {
+        product_id: 270,
+        variation_id: 278,
+        quantity: 1,
+        subtotal: "150000.00",
+        total: "150000.00",
+      },
+    ]);
+  });
+
   it("rejects cross-origin requests", async () => {
     const fetchMock = jest.spyOn(global, "fetch");
     const response = await POST(

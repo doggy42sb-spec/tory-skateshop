@@ -177,7 +177,7 @@ export function ProductDescriptionWoo({ product }: ProductDescriptionWooProps) {
     const sizeFromSelection = selectedAttributes?.['pa_tamano'] || selectedSize;
 
     const variationData: any = selectedVariation ? {
-      id: selectedVariation.databaseId || selectedVariation.id,
+      id: String(selectedVariation.databaseId || selectedVariation.id),
       name: selectedVariation.name,
       price: priceStr,
       regularPrice: regularPriceStr,

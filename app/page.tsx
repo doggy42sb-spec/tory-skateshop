@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { WooNavbar } from '@/components/layout/navbar/woo-navbar';
 import FooterCustom from '@/components/custom/FooterCustom';
-import CategorySectionDynamic from '@/components/custom/CategorySectionDynamic';
+import CategorySectionMinimal from '@/components/custom/CategorySectionMinimal';
 
 export const metadata = {
   title: 'Tory Skateshop | No se queden sin patinar!',
@@ -63,7 +63,7 @@ export default async function HomePage() {
       <WooNavbar />
       <main id="main-content" className="min-h-screen bg-stone-100 pt-[108px]">
         {/* Categorías */}
-        <CategorySectionDynamic collections={collections} />
+        <CategorySectionMinimal collections={collections} />
 
         {/* Sección de productos */}
         <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12 sm:py-16">

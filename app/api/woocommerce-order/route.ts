@@ -57,59 +57,147 @@ function isNonEmptyString(value: unknown, maxLength: number): value is string {
   );
 }
 
-function isPositiveIntegerString(value: unknown): value is string {
-  return typeof value === "string" && /^[1-9]\d{0,9}$/.test(value);
+function normalizePositiveIntegerId(value: unknown): string | null {
+  if (typeof value === "number") {
+    if (Number.isSafeInteger(value) && value >= 1 && value <= 9_999_999_999) {
+      return String(value);
+    }
+    return null;
+  }
+
+  if (typeof value !== "string") return null;
+
+  const trimmed = value.trim();
+  if (/^[1-9]\d{0,9}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  // Compatibilidad con IDs Relay base64 de WPGraphQL (ej. "cG9zdDoyNzg=" -> "post:278")
+  if (/^[A-Za-z0-9+/=]{4,64}$/.test(trimmed)) {
+    try {
+      const decoded = Buffer.from(trimmed, "base64").toString("utf-8");
+      const match = decoded.match(/^[a-z_]+:([1-9]\d{0,9})$/i);
+      if (match?.[1]) {
+        return match[1];
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
-function isValidOrder(value: unknown): value is OrderPayload {
-  if (!value || typeof value !== "object") return false;
+function validateOrder(
+  value: unknown,
+): { data: OrderPayload } | { error: string } {
+  if (!value || typeof value !== "object") {
+    return { error: "Revisa los datos del pedido e intenta nuevamente." };
+  }
   const body = value as Record<string, unknown>;
 
+  if (!isNonEmptyString(body.nombre, 100)) {
+    return { error: "Ingresa un nombre válido." };
+  }
   if (
-    !isNonEmptyString(body.nombre, 100) ||
     !isNonEmptyString(body.email, 254) ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()) ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim())
+  ) {
+    return { error: "Ingresa un correo electrónico válido." };
+  }
+  if (
     !isNonEmptyString(body.telefono, 30) ||
-    !/^[+\d\s().-]{7,30}$/.test(body.telefono.trim()) ||
-    !isNonEmptyString(body.direccion, 150) ||
-    !isNonEmptyString(body.ciudad, 100) ||
-    (body.codigoPostal !== undefined &&
-      (typeof body.codigoPostal !== "string" ||
-        body.codigoPostal.length > 20)) ||
+    !/^[+\d\s().-]{7,30}$/.test(body.telefono.trim())
+  ) {
+    return { error: "Ingresa un teléfono válido (mínimo 7 dígitos)." };
+  }
+  if (!isNonEmptyString(body.direccion, 150)) {
+    return { error: "Ingresa una dirección de envío válida." };
+  }
+  if (
+    typeof body.departamento !== "string" ||
     !COLOMBIA_DEPARTMENTS.some(
       (department) => department.code === body.departamento,
-    ) ||
+    )
+  ) {
+    return { error: "Selecciona un departamento válido." };
+  }
+  if (
+    !isNonEmptyString(body.ciudad, 100) ||
     !colombiaMunicipalities[
       body.departamento as keyof typeof colombiaMunicipalities
-    ]?.includes(body.ciudad as string) ||
+    ]?.includes(body.ciudad)
+  ) {
+    return {
+      error: "Selecciona un municipio válido para el departamento elegido.",
+    };
+  }
+  if (
+    body.codigoPostal !== undefined &&
+    body.codigoPostal !== null &&
+    (typeof body.codigoPostal !== "string" || body.codigoPostal.length > 20)
+  ) {
+    return { error: "El código postal no es válido." };
+  }
+  if (
     !Array.isArray(body.items) ||
     body.items.length === 0 ||
     body.items.length > MAX_ITEMS
   ) {
-    return false;
+    return { error: "Tu carrito no tiene productos válidos para crear el pedido." };
   }
 
+  const normalizedItems: OrderItemInput[] = [];
   const seenItems = new Set<string>();
-  return body.items.every((item) => {
-    if (!item || typeof item !== "object") return false;
+  for (const item of body.items) {
+    if (!item || typeof item !== "object") {
+      return { error: "Revisa los productos del carrito e intenta nuevamente." };
+    }
     const orderItem = item as Record<string, unknown>;
+    const productId = normalizePositiveIntegerId(orderItem.productId);
+    const hasVariation =
+      orderItem.variationId !== undefined &&
+      orderItem.variationId !== null &&
+      orderItem.variationId !== "";
+    const variationId = hasVariation
+      ? normalizePositiveIntegerId(orderItem.variationId)
+      : null;
+
     if (
-      !isPositiveIntegerString(orderItem.productId) ||
-      (orderItem.variationId !== undefined &&
-        orderItem.variationId !== null &&
-        !isPositiveIntegerString(orderItem.variationId)) ||
+      !productId ||
+      (hasVariation && !variationId) ||
       !Number.isInteger(orderItem.quantity) ||
       Number(orderItem.quantity) < 1 ||
       Number(orderItem.quantity) > MAX_QUANTITY
     ) {
-      return false;
+      return { error: "Revisa los productos del carrito e intenta nuevamente." };
     }
 
-    const key = `${orderItem.productId}:${orderItem.variationId || ""}`;
-    if (seenItems.has(key)) return false;
+    const key = `${productId}:${variationId || ""}`;
+    if (seenItems.has(key)) {
+      return { error: "Hay productos duplicados en el carrito. Actualízalo e intenta nuevamente." };
+    }
     seenItems.add(key);
-    return true;
-  });
+    normalizedItems.push({
+      productId,
+      variationId,
+      quantity: Number(orderItem.quantity),
+    });
+  }
+
+  return {
+    data: {
+      nombre: body.nombre,
+      email: body.email,
+      telefono: body.telefono,
+      direccion: body.direccion,
+      ciudad: body.ciudad,
+      codigoPostal:
+        typeof body.codigoPostal === "string" ? body.codigoPostal : undefined,
+      departamento: body.departamento,
+      items: normalizedItems,
+    },
+  };
 }
 
 function splitName(name: string) {
@@ -163,9 +251,9 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  let payload: unknown;
+  let rawPayload: unknown;
   try {
-    payload = await request.json();
+    rawPayload = await request.json();
   } catch {
     return NextResponse.json(
       { error: "El formato de la solicitud no es válido" },
@@ -173,12 +261,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (!isValidOrder(payload)) {
-    return NextResponse.json(
-      { error: "Revisa los datos del pedido e intenta nuevamente." },
-      { status: 400 },
-    );
+  const validated = validateOrder(rawPayload);
+  if ("error" in validated) {
+    return NextResponse.json({ error: validated.error }, { status: 400 });
   }
+  const payload = validated.data;
 
   const storeUrl = process.env.NEXT_PUBLIC_WOOCOMMERCE_URL?.replace(/\/+$/, "");
   const consumerKey = process.env.WOOCOMMERCE_CONSUMER_KEY;
